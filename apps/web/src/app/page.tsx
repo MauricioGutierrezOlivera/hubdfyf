@@ -90,6 +90,181 @@ interface ProposalItem {
   sizes: Record<string, number>;
 }
 
+interface CustomerPurchaseItem {
+  id: string;
+  saleId: string;
+  style: string;
+  model: string;
+  color: string;
+  size: string;
+  date: string;
+}
+
+const CLIENT_SHOE_STYLE_PATTERNS: Array<{ pattern: RegExp; canonical: string }> = [
+  { pattern: /^bailarinas?\b/i, canonical: "Bailarina" },
+  { pattern: /^ballerinas?\b/i, canonical: "Bailarina" },
+  { pattern: /^balerinas?\b/i, canonical: "Bailarina" },
+  { pattern: /^bl[uú]chers?\b/i, canonical: "Blucher" },
+  { pattern: /^tac[oó]n(?:es)?\b/i, canonical: "Tacón" },
+  { pattern: /^bot[ií]n(?:es)?\b/i, canonical: "Botín" },
+  { pattern: /^botas?\b/i, canonical: "Botín" },
+  { pattern: /^sandalias?\b/i, canonical: "Sandalia" },
+  { pattern: /^yutes?\b/i, canonical: "Yute" },
+  { pattern: /^alpargatas?\b/i, canonical: "Yute" },
+  { pattern: /^runnings?\b/i, canonical: "Running" },
+  { pattern: /^zapatillas?\b/i, canonical: "Running" },
+  { pattern: /^sneakers?\b/i, canonical: "Running" },
+  { pattern: /^n[aá]uticos?\b/i, canonical: "Náutico" },
+  { pattern: /^mocas[ií]n(?:es)?\b/i, canonical: "Mocasín" },
+  { pattern: /^mules?\b/i, canonical: "Mule" },
+  { pattern: /^zuecos?\b/i, canonical: "Zueco" },
+];
+
+const CLIENT_GENERIC_STYLES = new Set([
+  "general",
+  "calzado",
+  "calzado general",
+  "footwear",
+  "zapato",
+  "zapatos",
+  "producto",
+  "accessory",
+  "packaging",
+]);
+
+const CLIENT_LOWER_CONNECTORS = new Set(["de", "del", "la", "las", "el", "los", "y"]);
+const CLIENT_ROMAN_REGEX = /^(I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|XVI|XVII|XVIII|XIX|XX)$/i;
+const CLIENT_MULTI_COLORS: Array<{ suffix: RegExp; display: string }> = [
+  { suffix: /\bmake\s+up$/i, display: "Make Up" },
+  { suffix: /\bpac[ií]fico\s+print$/i, display: "Pacífico Print" },
+  { suffix: /\banimal\s+print$/i, display: "Animal Print" },
+];
+
+function formatClientShoeLabel(text: string, preserveRoman = false): string {
+  return text
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w, idx) => {
+      if (preserveRoman && CLIENT_ROMAN_REGEX.test(w)) return w.toUpperCase();
+      const lower = w.toLowerCase();
+      if (idx > 0 && CLIENT_LOWER_CONNECTORS.has(lower)) return lower;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(" ");
+}
+
+function normalizeClientShoeStyle(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || CLIENT_GENERIC_STYLES.has(trimmed.toLowerCase())) return null;
+  for (const entry of CLIENT_SHOE_STYLE_PATTERNS) {
+    if (entry.pattern.test(trimmed)) return entry.canonical;
+  }
+  return formatClientShoeLabel(trimmed, false);
+}
+
+function isClientProductSockOrAccessory(name: string): boolean {
+  const lower = (name || "").toLowerCase();
+  const hasAcc =
+    lower.includes("calcetín") ||
+    lower.includes("calcetin") ||
+    lower.includes("calcetines") ||
+    lower.includes("socks") ||
+    lower.includes("soquete") ||
+    lower.includes("plantilla") ||
+    lower.includes("insole");
+  if (!hasAcc) return false;
+  if (lower.includes("plantilla") || lower.includes("insole")) {
+    const isShoe =
+      lower.includes("incluye") ||
+      lower.includes("extra") ||
+      lower.includes("intercambiable") ||
+      lower.includes("de pelo") ||
+      lower.includes("de lana") ||
+      lower.includes("de piel") ||
+      lower.includes("bailarina") ||
+      lower.includes("ballerinas") ||
+      lower.includes("botín") ||
+      lower.includes("blucher") ||
+      lower.includes("zapato");
+    if (isShoe) return false;
+  }
+  return true;
+}
+
+function parseClientShoeProduct(product?: {
+  name?: string | null;
+  style?: string | null;
+  family?: string | null;
+  color?: string | null;
+} | null): { style: string; model: string; color: string } {
+  const rawName = (product?.name || "")
+    .split("(")[0]
+    .replace(/\s+[-–]?\s*(incluye|con plantilla).*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  let styleFromName: string | null = null;
+  let remainder = rawName;
+  for (const entry of CLIENT_SHOE_STYLE_PATTERNS) {
+    if (entry.pattern.test(remainder)) {
+      styleFromName = entry.canonical;
+      remainder = remainder.replace(entry.pattern, "").replace(/^[\s\-:]+/, "").trim();
+      break;
+    }
+  }
+
+  const style =
+    normalizeClientShoeStyle(product?.style) ||
+    styleFromName ||
+    normalizeClientShoeStyle(product?.family) ||
+    "-";
+
+  let model = "-";
+  let color = "-";
+
+  if (product?.color && product.color.trim()) {
+    const rawColor = product.color.trim();
+    color = formatClientShoeLabel(rawColor, false);
+    const escaped = rawColor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const stripped = remainder.replace(new RegExp(`[\\s\\-–]+${escaped}$`, "i"), "").trim();
+    model = stripped ? formatClientShoeLabel(stripped, true) : (remainder ? formatClientShoeLabel(remainder, true) : "-");
+  } else if (remainder.includes(" - ")) {
+    const parts = remainder.split(" - ").map((p) => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      color = formatClientShoeLabel(parts[parts.length - 1], false);
+      model = formatClientShoeLabel(parts.slice(0, -1).join(" "), true);
+    } else if (parts.length === 1) {
+      model = formatClientShoeLabel(parts[0], true);
+    }
+  } else if (remainder) {
+    let matchedMulti = false;
+    for (const mc of CLIENT_MULTI_COLORS) {
+      if (mc.suffix.test(remainder)) {
+        const modelPart = remainder.replace(mc.suffix, "").trim();
+        if (modelPart) {
+          color = mc.display;
+          model = formatClientShoeLabel(modelPart, true);
+          matchedMulti = true;
+          break;
+        }
+      }
+    }
+    if (!matchedMulti) {
+      const words = remainder.split(/\s+/).filter(Boolean);
+      if (words.length >= 2) {
+        color = formatClientShoeLabel(words[words.length - 1], false);
+        model = formatClientShoeLabel(words.slice(0, -1).join(" "), true);
+      } else if (words.length === 1) {
+        model = formatClientShoeLabel(words[0], true);
+      }
+    }
+  }
+
+  return { style, model, color };
+}
+
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
 export default function AppContainer() {
@@ -194,6 +369,12 @@ export default function AppContainer() {
   const [deletingCustomer, setDeletingCustomer] = useState<any | null>(null);
   const [isDeletingCustomer, setIsDeletingCustomer] = useState(false);
   const [deleteCustomerError, setDeleteCustomerError] = useState<string | null>(null);
+
+  // Customer Purchases Detail Modal States
+  const [viewingPurchasesCustomer, setViewingPurchasesCustomer] = useState<any | null>(null);
+  const [customerPurchasesDetail, setCustomerPurchasesDetail] = useState<CustomerPurchaseItem[]>([]);
+  const [isLoadingCustomerPurchases, setIsLoadingCustomerPurchases] = useState(false);
+  const [customerPurchasesError, setCustomerPurchasesError] = useState<string | null>(null);
 
   // Sales Report States
   const [isSellerRevenueModalOpen, setIsSellerRevenueModalOpen] = useState(false);
@@ -3284,6 +3465,64 @@ export default function AppContainer() {
               setEditError("");
             };
 
+            const openCustomerPurchasesModal = async (cust: any) => {
+              setViewingPurchasesCustomer(cust);
+              setCustomerPurchasesDetail([]);
+              setCustomerPurchasesError(null);
+              setIsLoadingCustomerPurchases(true);
+
+              try {
+                const res = await fetch(`${API_BASE_URL}/admin/customers/${cust.id}/purchases`, {
+                  headers: {
+                    "x-user-id": currentUser?.id || "",
+                  },
+                });
+
+                if (res.ok) {
+                  const data = await res.json();
+                  setCustomerPurchasesDetail(Array.isArray(data?.purchases) ? data.purchases : []);
+                } else if (res.status === 404) {
+                  // Fallback compatible con endpoint previo de historial de ventas
+                  const fallbackRes = await fetch(`${API_BASE_URL}/admin/sales/customer/${cust.id}`, {
+                    headers: {
+                      "x-user-id": currentUser?.id || "",
+                    },
+                  });
+                  if (!fallbackRes.ok) {
+                    throw new Error("No se pudo obtener el detalle de compras del cliente.");
+                  }
+                  const salesData = await fallbackRes.json();
+                  const mapped: CustomerPurchaseItem[] = [];
+                  for (const sale of Array.isArray(salesData) ? salesData : []) {
+                    for (const item of sale.items || []) {
+                      if (!item || item.quantity <= 0) continue;
+                      if (isClientProductSockOrAccessory(item.product?.name || "")) continue;
+                      const parsed = parseClientShoeProduct(item.product);
+                      for (let idx = 0; idx < item.quantity; idx++) {
+                        mapped.push({
+                          id: `${item.id}-${idx}`,
+                          saleId: sale.id,
+                          style: parsed.style,
+                          model: parsed.model,
+                          color: parsed.color,
+                          size: item.product?.size || "-",
+                          date: sale.date,
+                        });
+                      }
+                    }
+                  }
+                  setCustomerPurchasesDetail(mapped);
+                } else {
+                  const errData = await res.json().catch(() => ({}));
+                  setCustomerPurchasesError(errData.message || "Error al cargar el detalle de compras.");
+                }
+              } catch (err) {
+                setCustomerPurchasesError("Ocurrió un error al conectar con el servidor.");
+              } finally {
+                setIsLoadingCustomerPurchases(false);
+              }
+            };
+
             const handleSaveEditCustomer = async (e: React.FormEvent) => {
               e.preventDefault();
               if (!editingCustomer) return;
@@ -3585,8 +3824,19 @@ export default function AppContainer() {
                                 <div className="text-xs">{cust.email || "-"}</div>
                                 {cust.phone && <div className="text-[10px] text-gray-400 mt-0.5">📞 {cust.phone}</div>}
                               </td>
-                              <td className="p-4 text-center font-black text-gray-900 dark:text-white">
-                                {cust.zapatosComprados}
+                              <td className="p-4 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => openCustomerPurchasesModal(cust)}
+                                  title="Ver detalle de zapatos comprados"
+                                  className={`inline-flex items-center justify-center min-w-[2.25rem] px-3 py-1 rounded-xl font-black text-sm transition-all cursor-pointer ${
+                                    cust.zapatosComprados > 0
+                                      ? "bg-dfyf-green/10 hover:bg-dfyf-green text-gray-900 dark:bg-white/10 dark:text-white hover:text-white dark:hover:bg-dfyf-green shadow-xs"
+                                      : "text-gray-400 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
+                                  }`}
+                                >
+                                  {cust.zapatosComprados}
+                                </button>
                               </td>
                               <td className="p-4 text-center font-bold text-dfyf-green">{cust.tallasCompradas}</td>
                               <td className="p-4 text-center text-gray-500 dark:text-gray-400 text-xs">
@@ -3904,6 +4154,107 @@ export default function AppContainer() {
                               <span>📋</span> Copiar al Portapapeles
                             </>
                           )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* CUSTOMER PURCHASES DETAIL MODAL */}
+                {viewingPurchasesCustomer && (
+                  <div
+                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+                    onClick={() => setViewingPurchasesCustomer(null)}
+                  >
+                    <div
+                      className="bg-white dark:bg-[#033b2b] border border-gray-200 dark:border-[#055740] rounded-3xl p-6 sm:p-8 max-w-2xl w-full shadow-2xl space-y-5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex justify-between items-start gap-4">
+                        <div>
+                          <h2 className="text-xl font-black text-gray-900 dark:text-white flex items-center gap-2">
+                            <span>👠</span> Detalle de Compras
+                          </h2>
+                          <p className="text-sm font-bold text-dfyf-green mt-1">
+                            {viewingPurchasesCustomer.name}
+                            <span className="ml-2 text-xs font-semibold text-gray-500 dark:text-gray-400">
+                              • {viewingPurchasesCustomer.zapatosComprados}{" "}
+                              {viewingPurchasesCustomer.zapatosComprados === 1 ? "zapato comprado" : "zapatos comprados"}
+                            </span>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setViewingPurchasesCustomer(null)}
+                          className="text-gray-400 hover:text-gray-600 dark:hover:text-white text-lg font-bold cursor-pointer p-1"
+                          aria-label="Cerrar"
+                        >
+                          ✕
+                        </button>
+                      </div>
+
+                      {isLoadingCustomerPurchases ? (
+                        <div className="text-center py-12 text-gray-400 text-sm">
+                          <div className="animate-spin rounded-full h-7 w-7 border-b-2 border-dfyf-green mx-auto mb-3"></div>
+                          Cargando historial de compras...
+                        </div>
+                      ) : customerPurchasesError ? (
+                        <div className="text-red-500 text-xs font-semibold bg-red-50 dark:bg-red-950/20 p-4 rounded-2xl border border-red-200 dark:border-red-900/30">
+                          ⚠️ {customerPurchasesError}
+                        </div>
+                      ) : customerPurchasesDetail.length === 0 ? (
+                        <div className="text-center py-10 text-gray-400 text-sm bg-gray-50 dark:bg-[#022c20]/50 border border-gray-100 dark:border-[#055740] rounded-2xl">
+                          Este cliente aún no registra zapatos comprados.
+                        </div>
+                      ) : (
+                        <div className="border border-gray-200 dark:border-[#055740] rounded-2xl overflow-hidden">
+                          <div className="overflow-x-auto max-h-[380px] overflow-y-auto">
+                            <table className="w-full text-left text-sm border-collapse">
+                              <thead className="sticky top-0 bg-gray-50 dark:bg-[#044c38] z-10 select-none">
+                                <tr className="border-b border-gray-200 dark:border-[#055740] text-gray-600 dark:text-gray-300 font-bold uppercase tracking-wider text-xs">
+                                  <th className="py-3 px-4">Estilo</th>
+                                  <th className="py-3 px-4">Modelo</th>
+                                  <th className="py-3 px-4">Color</th>
+                                  <th className="py-3 px-4 text-center">Talla</th>
+                                  <th className="py-3 px-4 text-center">Fecha de Compra</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {customerPurchasesDetail.map((item) => (
+                                  <tr
+                                    key={item.id}
+                                    className="border-b border-gray-100 dark:border-[#055740] last:border-0 hover:bg-gray-50/60 dark:hover:bg-white/5 transition-colors bg-white dark:bg-[#033b2b]"
+                                  >
+                                    <td className="py-3 px-4 text-gray-700 dark:text-gray-200 font-semibold">
+                                      {item.style}
+                                    </td>
+                                    <td className="py-3 px-4 font-bold text-gray-900 dark:text-white">
+                                      {item.model}
+                                    </td>
+                                    <td className="py-3 px-4 text-gray-600 dark:text-gray-300">
+                                      {item.color}
+                                    </td>
+                                    <td className="py-3 px-4 text-center font-black text-dfyf-green">
+                                      {item.size}
+                                    </td>
+                                    <td className="py-3 px-4 text-center text-gray-500 dark:text-gray-400 text-xs font-medium whitespace-nowrap">
+                                      {item.date ? new Date(item.date).toLocaleDateString("es-CL") : "-"}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex justify-end pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setViewingPurchasesCustomer(null)}
+                          className="px-6 py-2.5 bg-dfyf-green hover:bg-[#055740] text-white font-bold rounded-xl text-sm transition-colors cursor-pointer shadow-sm"
+                        >
+                          Cerrar
                         </button>
                       </div>
                     </div>

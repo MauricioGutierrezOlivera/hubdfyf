@@ -11,7 +11,7 @@ El CRM de DFYF consolida en una sola base de datos toda la clientela online y of
    - Celular (normalizado de 9 dígitos).
 
 2. **Métricas de Compra:**
-   - **Historial de Calzado:** Listado completo de los zapatos que ha comprado.
+   - **Historial de Calzado:** Listado completo de los zapatos que ha comprado. Al hacer clic en el número de **Zapatos Comprados** en la tabla del directorio, se despliega un cuadro modal con el detalle de cada par adquirido (**Estilo**, **Modelo**, **Color**, **Talla** y **Fecha de Compra**).
    - **Tallas Compradas:** Mapeo de las tallas que ha llevado históricamente (ej. si su talla preferida es 37 o si varía entre 37 y 38).
    - **Cantidad de Zapatos Comprados:** Zapatos totales acumulados históricamente.
    - **Última Compra:** Fecha real del último zapato adquirido.

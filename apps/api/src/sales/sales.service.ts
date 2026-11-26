@@ -68,6 +68,162 @@ export function isProductSockOrAccessory(name: string): boolean {
   return true;
 }
 
+const SHOE_STYLE_PATTERNS: Array<{ pattern: RegExp; canonical: string }> = [
+  { pattern: /^bailarinas?\b/i, canonical: 'Bailarina' },
+  { pattern: /^ballerinas?\b/i, canonical: 'Bailarina' },
+  { pattern: /^balerinas?\b/i, canonical: 'Bailarina' },
+  { pattern: /^bl[uú]chers?\b/i, canonical: 'Blucher' },
+  { pattern: /^tac[oó]n(?:es)?\b/i, canonical: 'Tacón' },
+  { pattern: /^bot[ií]n(?:es)?\b/i, canonical: 'Botín' },
+  { pattern: /^botas?\b/i, canonical: 'Botín' },
+  { pattern: /^sandalias?\b/i, canonical: 'Sandalia' },
+  { pattern: /^yutes?\b/i, canonical: 'Yute' },
+  { pattern: /^alpargatas?\b/i, canonical: 'Yute' },
+  { pattern: /^runnings?\b/i, canonical: 'Running' },
+  { pattern: /^zapatillas?\b/i, canonical: 'Running' },
+  { pattern: /^sneakers?\b/i, canonical: 'Running' },
+  { pattern: /^n[aá]uticos?\b/i, canonical: 'Náutico' },
+  { pattern: /^mocas[ií]n(?:es)?\b/i, canonical: 'Mocasín' },
+  { pattern: /^mules?\b/i, canonical: 'Mule' },
+  { pattern: /^zuecos?\b/i, canonical: 'Zueco' },
+];
+
+const GENERIC_STYLE_LABELS = new Set([
+  'general',
+  'calzado',
+  'calzado general',
+  'footwear',
+  'zapato',
+  'zapatos',
+  'producto',
+  'accessory',
+  'packaging',
+]);
+
+const LOWERCASE_CONNECTORS = new Set(['de', 'del', 'la', 'las', 'el', 'los', 'y']);
+const ROMAN_NUMERAL_REGEX = /^(I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV|XVI|XVII|XVIII|XIX|XX)$/i;
+
+const MULTI_WORD_COLORS: Array<{ suffix: RegExp; display: string }> = [
+  { suffix: /\bmake\s+up$/i, display: 'Make Up' },
+  { suffix: /\bpac[ií]fico\s+print$/i, display: 'Pacífico Print' },
+  { suffix: /\banimal\s+print$/i, display: 'Animal Print' },
+];
+
+function formatShoeDisplayLabel(text: string, preserveRomanNumerals = false): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  return words
+    .map((word, idx) => {
+      if (preserveRomanNumerals && ROMAN_NUMERAL_REGEX.test(word)) {
+        return word.toUpperCase();
+      }
+      const lower = word.toLowerCase();
+      if (idx > 0 && LOWERCASE_CONNECTORS.has(lower)) {
+        return lower;
+      }
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join(' ');
+}
+
+function normalizeShoeStyle(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || GENERIC_STYLE_LABELS.has(trimmed.toLowerCase())) {
+    return null;
+  }
+  for (const entry of SHOE_STYLE_PATTERNS) {
+    if (entry.pattern.test(trimmed)) {
+      return entry.canonical;
+    }
+  }
+  return formatShoeDisplayLabel(trimmed, false);
+}
+
+export function parseShoeProductDetails(
+  product?: {
+    name?: string | null;
+    style?: string | null;
+    family?: string | null;
+    color?: string | null;
+  } | null,
+  importMeta?: {
+    style?: string | null;
+    model?: string | null;
+    color?: string | null;
+  } | null,
+): { style: string; model: string; color: string } {
+  const rawName = (product?.name || '')
+    .split('(')[0]
+    .replace(/\s+[-–]?\s*(incluye|con plantilla).*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  let styleFromName: string | null = null;
+  let remainder = rawName;
+
+  for (const entry of SHOE_STYLE_PATTERNS) {
+    if (entry.pattern.test(remainder)) {
+      styleFromName = entry.canonical;
+      remainder = remainder.replace(entry.pattern, '').replace(/^[\s\-:]+/, '').trim();
+      break;
+    }
+  }
+
+  const style =
+    normalizeShoeStyle(product?.style) ||
+    styleFromName ||
+    normalizeShoeStyle(importMeta?.style) ||
+    normalizeShoeStyle(product?.family) ||
+    '-';
+
+  let model = '-';
+  let color = '-';
+
+  if (product?.color && product.color.trim()) {
+    const rawColor = product.color.trim();
+    color = formatShoeDisplayLabel(rawColor, false);
+    const escapedColor = rawColor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stripped = remainder.replace(new RegExp(`[\\s\\-–]+${escapedColor}$`, 'i'), '').trim();
+    model = stripped ? formatShoeDisplayLabel(stripped, true) : (remainder ? formatShoeDisplayLabel(remainder, true) : '-');
+  } else if (importMeta?.model && importMeta?.color) {
+    model = formatShoeDisplayLabel(importMeta.model, true);
+    color = formatShoeDisplayLabel(importMeta.color, false);
+  } else if (remainder.includes(' - ')) {
+    const parts = remainder.split(' - ').map((p) => p.trim()).filter(Boolean);
+    if (parts.length >= 2) {
+      color = formatShoeDisplayLabel(parts[parts.length - 1], false);
+      model = formatShoeDisplayLabel(parts.slice(0, -1).join(' '), true);
+    } else if (parts.length === 1) {
+      model = formatShoeDisplayLabel(parts[0], true);
+    }
+  } else if (remainder) {
+    let matchedMultiColor = false;
+    for (const mc of MULTI_WORD_COLORS) {
+      if (mc.suffix.test(remainder)) {
+        const modelPart = remainder.replace(mc.suffix, '').trim();
+        if (modelPart) {
+          color = mc.display;
+          model = formatShoeDisplayLabel(modelPart, true);
+          matchedMultiColor = true;
+          break;
+        }
+      }
+    }
+
+    if (!matchedMultiColor) {
+      const words = remainder.split(/\s+/).filter(Boolean);
+      if (words.length >= 2) {
+        color = formatShoeDisplayLabel(words[words.length - 1], false);
+        model = formatShoeDisplayLabel(words.slice(0, -1).join(' '), true);
+      } else if (words.length === 1) {
+        model = formatShoeDisplayLabel(words[0], true);
+      }
+    }
+  }
+
+  return { style, model, color };
+}
+
 interface SaleItemDto {
   productId: string;
   quantity: number; // positive for sale, negative for return
@@ -445,6 +601,112 @@ export class SalesService {
         fechaUltimaCompra: lastPurchaseDate ? lastPurchaseDate.toISOString() : null,
       };
     });
+  }
+
+  async getCustomerPurchasesDetail(customerId: string) {
+    const customer = await this.prisma.customer.findUnique({
+      where: { id: customerId },
+      select: {
+        id: true,
+        name: true,
+        rut: true,
+        email: true,
+        phone: true,
+      },
+    });
+
+    if (!customer) {
+      throw new NotFoundException('Cliente no encontrado.');
+    }
+
+    const sales = await this.prisma.sale.findMany({
+      where: { customerId },
+      include: {
+        items: {
+          include: {
+            product: {
+              include: {
+                costLink: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: { date: 'desc' },
+    });
+
+    const modelKeys = Array.from(
+      new Set(
+        sales
+          .flatMap((s) => s.items)
+          .map((it) => it.product?.costLink?.modelKey)
+          .filter((k): k is string => Boolean(k)),
+      ),
+    );
+
+    const importMetaByKey = new Map<
+      string,
+      { style: string | null; model: string | null; color: string | null }
+    >();
+
+    if (modelKeys.length > 0) {
+      try {
+        const importItems = await this.prisma.importOrderItem.findMany({
+          where: { modelKey: { in: modelKeys } },
+          select: { modelKey: true, style: true, model: true, color: true },
+        });
+        for (const row of importItems) {
+          if (!importMetaByKey.has(row.modelKey)) {
+            importMetaByKey.set(row.modelKey, {
+              style: row.style,
+              model: row.model,
+              color: row.color,
+            });
+          }
+        }
+      } catch (err) {
+        this.logger.warn(`Could not fetch import metadata for customer purchases: ${err}`);
+      }
+    }
+
+    const purchases: Array<{
+      id: string;
+      saleId: string;
+      style: string;
+      model: string;
+      color: string;
+      size: string;
+      date: string;
+    }> = [];
+
+    for (const sale of sales) {
+      for (const item of sale.items) {
+        if (item.quantity <= 0) continue;
+        const prodName = item.product?.name || '';
+        if (isProductSockOrAccessory(prodName)) continue;
+
+        const modelKey = item.product?.costLink?.modelKey;
+        const importMeta = modelKey ? importMetaByKey.get(modelKey) : null;
+        const parsed = parseShoeProductDetails(item.product, importMeta);
+
+        for (let idx = 0; idx < item.quantity; idx++) {
+          purchases.push({
+            id: `${item.id}-${idx}`,
+            saleId: sale.id,
+            style: parsed.style,
+            model: parsed.model,
+            color: parsed.color,
+            size: item.product?.size || '-',
+            date: sale.date.toISOString(),
+          });
+        }
+      }
+    }
+
+    return {
+      customer,
+      purchases,
+    };
   }
 
   async updateCustomer(id: string, data: { name?: string; rut?: string; email?: string; phone?: string }) {

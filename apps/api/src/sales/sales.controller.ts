@@ -90,6 +90,15 @@ export class SalesController {
     return this.salesService.getAllCustomers();
   }
 
+  @Get('customers/:id/purchases')
+  async getCustomerPurchasesDetail(
+    @Headers('x-user-id') userId: string,
+    @Param('id') customerId: string,
+  ) {
+    this.checkAuth(userId);
+    return this.salesService.getCustomerPurchasesDetail(customerId);
+  }
+
   @Post('customers')
   async createCustomer(
     @Headers('x-user-id') userId: string,
