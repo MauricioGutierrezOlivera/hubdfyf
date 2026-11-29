@@ -4715,7 +4715,10 @@ export default function AppContainer() {
                                 <td className="p-3.5 text-right font-bold text-red-500">
                                   {(() => {
                                     const absDiscount = Math.abs(item.discount || 0);
-                                    const priceDiff = item.originalPrice > item.salePrice ? (item.originalPrice - item.salePrice) : 0;
+                                    // salePrice is negative for "Cambio Entra"/"Devolución" legs (the money going back);
+                                    // compare against its absolute value so the sign isn't mistaken for a discount.
+                                    const absSalePrice = Math.abs(item.salePrice);
+                                    const priceDiff = item.originalPrice > absSalePrice ? (item.originalPrice - absSalePrice) : 0;
                                     const effectiveDiscount = absDiscount > 0 ? absDiscount : priceDiff;
                                     
                                     if (effectiveDiscount > 0 && item.originalPrice > 0) {
