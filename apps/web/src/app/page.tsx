@@ -884,8 +884,8 @@ export default function AppContainer() {
     setIsSavingSaleEdit(true);
     try {
       const isGiftPayment = editPaymentMethod === "REGALO";
-      const finalVendedor = isGiftPayment ? "REGALO" : editVendedor;
-      const finalNotes = isGiftPayment ? (editNotes ? (editNotes.includes("REGALO") ? editNotes : `REGALO - ${editNotes}`) : "REGALO") : editNotes;
+      const finalVendedor = editVendedor;
+      const finalNotes = editNotes;
 
       const finalItems = (editItems || []).map((item: any) => ({
         ...item,
@@ -1394,7 +1394,7 @@ export default function AppContainer() {
 
     try {
       const isGiftPayment = paymentMethod === "REGALO";
-      const vendedorFinal = isGiftPayment ? "REGALO" : (currentUser?.name || "Vendedor");
+      const vendedorFinal = currentUser?.name || "Vendedor";
 
       const res = await fetch(`${API_BASE_URL}/admin/sales`, {
         method: "POST",
@@ -1406,7 +1406,7 @@ export default function AppContainer() {
         body: JSON.stringify({
           customerId: identifiedCustomer?.id || null,
           type: "NORMAL",
-          notes: isGiftPayment ? (saleNotes ? (saleNotes.includes("REGALO") ? saleNotes : `REGALO - ${saleNotes}`) : "REGALO") : saleNotes,
+          notes: saleNotes,
           vendedor: vendedorFinal,
           channel: "OFFLINE",
           paymentMethod,
@@ -7493,11 +7493,7 @@ export default function AppContainer() {
                       <select
                         value={editPaymentMethod}
                         onChange={(e) => {
-                          const val = e.target.value;
-                          setEditPaymentMethod(val);
-                          if (val === "REGALO") {
-                            setEditVendedor("REGALO");
-                          }
+                          setEditPaymentMethod(e.target.value);
                         }}
                         className="w-full p-2.5 bg-gray-50 dark:bg-[#022c20] border border-gray-200 dark:border-[#055740] rounded-xl text-xs font-bold text-gray-900 dark:text-white focus:outline-none focus:border-dfyf-green"
                       >

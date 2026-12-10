@@ -242,6 +242,11 @@ interface CreateSaleDto {
   items: SaleItemDto[];
 }
 
+// A partir del 19-nov-2026 (hora Chile), el comentario (notes) ya no clasifica una venta como
+// evento "Regalo" ($0); solo aplican paymentMethod='REGALO', vendedor='REGALO', precio $0 o 100% dcto.
+// Las ventas anteriores mantienen la regla histórica para no alterar reportes de meses cerrados.
+const GIFT_NOTES_CUTOFF_DATE = new Date('2026-11-19T00:00:00-03:00');
+
 @Injectable()
 export class SalesService {
   private readonly logger = new Logger(SalesService.name);
@@ -250,6 +255,22 @@ export class SalesService {
     private prisma: PrismaService,
     private shopifyService: ShopifyService,
   ) {}
+
+  private isGiftBySaleFields(sale: {
+    date: Date;
+    notes?: string | null;
+    vendedor?: string | null;
+    paymentMethod?: string | null;
+  }): boolean {
+    const isLegacyNotesGift =
+      sale.date < GIFT_NOTES_CUTOFF_DATE &&
+      Boolean(sale.notes?.toLowerCase().includes('regalo'));
+    return (
+      isLegacyNotesGift ||
+      (sale.vendedor || '').toUpperCase() === 'REGALO' ||
+      (sale.paymentMethod || '').toUpperCase() === 'REGALO'
+    );
+  }
 
   private catalogCache = new Map<string, { timestamp: number; data: any }>();
 
@@ -746,8 +767,8 @@ export class SalesService {
     }
 
     const isGiftPayment = (data.paymentMethod || '').toUpperCase() === 'REGALO';
-    const finalVendedor = isGiftPayment ? 'REGALO' : data.vendedor;
-    const finalNotes = isGiftPayment ? (data.notes ? (data.notes.includes('REGALO') ? data.notes : `REGALO - ${data.notes}`) : 'REGALO') : data.notes;
+    const finalVendedor = data.vendedor;
+    const finalNotes = data.notes;
 
     const shopifyAdjustments: { shopifyVariantId: string; quantity: number }[] = [];
 
@@ -821,7 +842,7 @@ export class SalesService {
       return tx.sale.create({
         data: {
           storeId,
-          userId: isGiftPayment ? null : userId,
+          userId,
           customerId: data.customerId || null,
           type: data.type,
           total: isGiftPayment ? 0 : totalAmount,
@@ -936,10 +957,7 @@ export class SalesService {
       const hasNegative = sale.items.some(it => it.quantity < 0);
       const isExchange = hasPositive && hasNegative;
 
-      const isGiftSale = 
-        sale.notes?.toLowerCase().includes('regalo') ||
-        (sale.vendedor || '').toUpperCase() === 'REGALO' ||
-        (sale.paymentMethod || '').toUpperCase() === 'REGALO';
+      const isGiftSale = this.isGiftBySaleFields(sale);
 
       for (const item of sale.items) {
         const isProductSock = isSock(item.product?.name || '');
@@ -1050,7 +1068,7 @@ export class SalesService {
         const hasPositive = sale.items.some(it => it.quantity > 0);
         const hasNegative = sale.items.some(it => it.quantity < 0);
         const isExchange = hasPositive && hasNegative;
-        const isGiftSale = sale.notes?.toLowerCase().includes('regalo');
+        const isGiftSale = this.isGiftBySaleFields(sale);
 
         for (const item of sale.items) {
           const isProductSock = isSock(item.product?.name || '');
@@ -1070,14 +1088,15 @@ export class SalesService {
 
           const isGift = isGiftSale || rawSalePrice === 0 || discountVal === 100;
           const normVendedor = (sale.vendedor || '').toLowerCase();
+          const normPaymentMethod = (sale.paymentMethod || '').toLowerCase();
           
           let eventType = 'Venta';
-          if (normVendedor === 'cambio entra') {
+          if (normVendedor === 'regalo' || normPaymentMethod === 'regalo') {
+            eventType = 'Regalo';
+          } else if (normVendedor === 'cambio entra') {
             eventType = 'Cambio Entra';
           } else if (normVendedor === 'cambio sale') {
             eventType = 'Cambio Sale';
-          } else if (normVendedor === 'regalo') {
-            eventType = 'Regalo';
           } else if (item.quantity < 0) {
             eventType = isExchange ? 'Cambio Entra' : 'Devolución';
           } else {
@@ -1121,7 +1140,7 @@ export class SalesService {
         const hasPositive = sale.items.some(it => it.quantity > 0);
         const hasNegative = sale.items.some(it => it.quantity < 0);
         const isExchange = hasPositive && hasNegative;
-        const isGiftSale = sale.notes?.toLowerCase().includes('regalo');
+        const isGiftSale = this.isGiftBySaleFields(sale);
 
         for (const item of sale.items) {
           const isProductSock = isSock(item.product?.name || '');
@@ -1141,14 +1160,15 @@ export class SalesService {
 
           const isGift = isGiftSale || rawSalePrice === 0 || discountVal === 100;
           const normVendedor = (sale.vendedor || '').toLowerCase();
+          const normPaymentMethod = (sale.paymentMethod || '').toLowerCase();
           
           let eventType = 'Venta';
-          if (normVendedor === 'cambio entra') {
+          if (normVendedor === 'regalo' || normPaymentMethod === 'regalo') {
+            eventType = 'Regalo';
+          } else if (normVendedor === 'cambio entra') {
             eventType = 'Cambio Entra';
           } else if (normVendedor === 'cambio sale') {
             eventType = 'Cambio Sale';
-          } else if (normVendedor === 'regalo') {
-            eventType = 'Regalo';
           } else if (item.quantity < 0) {
             eventType = isExchange ? 'Cambio Entra' : 'Devolución';
           } else {
@@ -1192,7 +1212,7 @@ export class SalesService {
         const hasPositive = sale.items.some(it => it.quantity > 0);
         const hasNegative = sale.items.some(it => it.quantity < 0);
         const isExchange = hasPositive && hasNegative;
-        const isGiftSale = sale.notes?.toLowerCase().includes('regalo');
+        const isGiftSale = this.isGiftBySaleFields(sale);
 
         for (const item of sale.items) {
           const isProductSock = isSock(item.product?.name || '');
@@ -1212,14 +1232,15 @@ export class SalesService {
 
           const isGift = isGiftSale || rawSalePrice === 0 || discountVal === 100;
           const normVendedor = (sale.vendedor || '').toLowerCase();
+          const normPaymentMethod = (sale.paymentMethod || '').toLowerCase();
           
           let eventType = 'Venta';
-          if (normVendedor === 'cambio entra') {
+          if (normVendedor === 'regalo' || normPaymentMethod === 'regalo') {
+            eventType = 'Regalo';
+          } else if (normVendedor === 'cambio entra') {
             eventType = 'Cambio Entra';
           } else if (normVendedor === 'cambio sale') {
             eventType = 'Cambio Sale';
-          } else if (normVendedor === 'regalo') {
-            eventType = 'Regalo';
           } else if (item.quantity < 0) {
             eventType = isExchange ? 'Cambio Entra' : 'Devolución';
           } else {
@@ -1340,6 +1361,7 @@ export class SalesService {
         date: true,
         vendedor: true,
         channel: true,
+        paymentMethod: true,
         notes: true,
         items: {
           select: {
@@ -1401,7 +1423,7 @@ export class SalesService {
         const hasPositive = sale.items.some(it => it.quantity > 0);
         const hasNegative = sale.items.some(it => it.quantity < 0);
         const isExchange = hasPositive && hasNegative;
-        const isGiftSale = sale.notes?.toLowerCase().includes('regalo');
+        const isGiftSale = this.isGiftBySaleFields(sale);
         const isOnlineSale = 
           (sale.vendedor || '').toUpperCase().includes('ONLINE') ||
           (sale.channel || '').toUpperCase().includes('ONLINE') ||
@@ -1427,12 +1449,13 @@ export class SalesService {
 
           let eventType = 'Venta';
           const normVendedor = (sale.vendedor || '').toLowerCase();
-          if (normVendedor === 'cambio entra') {
+          const normPaymentMethod = (sale.paymentMethod || '').toLowerCase();
+          if (normVendedor === 'regalo' || normPaymentMethod === 'regalo') {
+            eventType = 'Regalo';
+          } else if (normVendedor === 'cambio entra') {
             eventType = 'Cambio Entra';
           } else if (normVendedor === 'cambio sale') {
             eventType = 'Cambio Sale';
-          } else if (normVendedor === 'regalo') {
-            eventType = 'Regalo';
           } else if (qty < 0) {
             eventType = isExchange ? 'Cambio Entra' : 'Devolución';
           } else {
@@ -1578,8 +1601,9 @@ export class SalesService {
       const hasPositive = sale.items.some((it) => it.quantity > 0);
       const hasNegative = sale.items.some((it) => it.quantity < 0);
       const isExchange = hasPositive && hasNegative;
-      const isGiftSale = sale.notes?.toLowerCase().includes('regalo');
+      const isGiftSale = this.isGiftBySaleFields(sale);
       const normVendedor = (sale.vendedor || '').toLowerCase();
+      const normPaymentMethod = (sale.paymentMethod || '').toLowerCase();
 
       for (const item of sale.items) {
         if (!item.product || item.quantity <= 0) continue;
@@ -1600,12 +1624,12 @@ export class SalesService {
         const salePrice = originalPrice - discountAmount;
 
         let eventType = 'Venta';
-        if (normVendedor === 'cambio entra') {
+        if (normVendedor === 'regalo' || normPaymentMethod === 'regalo') {
+          eventType = 'Regalo';
+        } else if (normVendedor === 'cambio entra') {
           eventType = 'Cambio Entra';
         } else if (normVendedor === 'cambio sale') {
           eventType = 'Cambio Sale';
-        } else if (normVendedor === 'regalo') {
-          eventType = 'Regalo';
         } else if (item.quantity < 0) {
           eventType = isExchange ? 'Cambio Entra' : 'Devolución';
         } else {
@@ -1914,10 +1938,8 @@ export class SalesService {
       (paymentMethodVal || '').toUpperCase() === 'REGALO' ||
       (vendedorVal || '').toUpperCase() === 'REGALO';
 
-    const finalVendedor = isGiftPayment ? 'REGALO' : vendedorVal;
-    const finalNotes = isGiftPayment
-      ? (notesVal ? (notesVal.includes('REGALO') ? notesVal : `REGALO - ${notesVal}`) : 'REGALO')
-      : notesVal;
+    const finalVendedor = vendedorVal;
+    const finalNotes = notesVal;
 
     let newTotal = isGiftPayment ? 0 : existingSale.total;
 
@@ -2006,7 +2028,7 @@ export class SalesService {
         notes: finalNotes,
         customerId: customerIdVal,
         total: isGiftPayment ? 0 : newTotal,
-        userId: isGiftPayment ? null : existingSale.userId,
+        userId: existingSale.userId,
       },
       include: {
         customer: true,
