@@ -28,7 +28,7 @@ const GOALS_MAP: Record<number, Record<number, { physical: number; online: numbe
     9: { physical: 60, online: 30 },
     10: { physical: 110, online: 60 },
     11: { physical: 125, online: 75 },
-    12: { physical: 55, online: 35 },
+    12: { physical: 100, online: 35 },
   },
 };
 
